@@ -1,3 +1,9 @@
 debug/
 target/
 Cargo.lock
+
+# Security - Never commit credentials
+.gitcredentials.txt
+*.credentials.txt
+.env
+.env.local
