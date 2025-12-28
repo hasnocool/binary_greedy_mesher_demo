@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::thread::available_parallelism;
 
 use bevy::{
     asset::LoadState,
@@ -28,8 +29,23 @@ use futures_lite::future;
 
 pub struct VoxelEnginePlugin;
 
-pub const MAX_DATA_TASKS: usize = 64;
-pub const MAX_MESH_TASKS: usize = 32;
+// Dynamically scale task limits based on CPU thread count
+// This ensures optimal CPU utilization across different systems
+pub fn get_max_data_tasks() -> usize {
+    let cpu_threads = available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(8);
+    // Allow 8 data tasks per thread for better throughput
+    (cpu_threads * 8).max(64)
+}
+
+pub fn get_max_mesh_tasks() -> usize {
+    let cpu_threads = available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(8);
+    // Allow 4 mesh tasks per thread (meshing is more CPU intensive)
+    (cpu_threads * 4).max(32)
+}
 
 impl Plugin for VoxelEnginePlugin {
     fn build(&self, app: &mut App) {
@@ -224,12 +240,11 @@ pub fn start_data_tasks(
             .cmp(&b.distance_squared(scan_pos))
     });
 
-    let tasks_left = (MAX_DATA_TASKS as i32 - data_tasks.len() as i32)
+    let max_data_tasks = get_max_data_tasks();
+    let tasks_left = (max_data_tasks as i32 - data_tasks.len() as i32)
         .min(load_data_queue.len() as i32)
         .max(0) as usize;
     for world_pos in load_data_queue.drain(0..tasks_left) {
-        // for world_pos in load_data_queue.drain(0..MAX_DATA_TASKS.min(load_data_queue.len())) {
-        // for world_pos in load_data_queue.drain(..) {
         let k = world_pos;
         let task = task_pool.spawn(async move {
             let cd = ChunkData::generate(k);
@@ -295,11 +310,11 @@ pub fn start_mesh_tasks(
         a.distance_squared(scan_pos)
             .cmp(&b.distance_squared(scan_pos))
     });
-    let tasks_left = (MAX_MESH_TASKS as i32 - mesh_tasks.len() as i32)
+    let max_mesh_tasks = get_max_mesh_tasks();
+    let tasks_left = (max_mesh_tasks as i32 - mesh_tasks.len() as i32)
         .min(load_mesh_queue.len() as i32)
         .max(0) as usize;
     for world_pos in load_mesh_queue.drain(0..tasks_left) {
-        // for world_pos in load_mesh_queue.drain(..) {
         let Some(chunks_refs) = ChunksRefs::try_new(world_data, world_pos) else {
             continue;
         };

@@ -10,6 +10,7 @@ use bevy::{
         RenderPlugin,
     },
 };
+use std::thread::available_parallelism;
 
 use bevy_inspector_egui::quick::{AssetInspectorPlugin, WorldInspectorPlugin};
 use bevy_screen_diagnostics::{
@@ -32,6 +33,13 @@ use bevy_flycam::prelude::*;
 use rand::Rng;
 
 fn main() {
+    // Detect available CPU threads and use all of them
+    let cpu_threads = available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(8);
+    
+    println!("[OPTIMIZATION] Detected {} CPU threads, using all for parallel processing", cpu_threads);
+
     App::new()
         .add_plugins((DefaultPlugins
             .set(RenderPlugin {
@@ -44,12 +52,27 @@ fn main() {
             })
             .set(TaskPoolPlugin {
                 task_pool_options: TaskPoolOptions {
+                    // Total thread limits for the entire application
+                    min_total_threads: cpu_threads,
+                    max_total_threads: usize::MAX, // No limit on total threads
+                    // Use ALL available threads for async compute tasks
                     async_compute: TaskPoolThreadAssignmentPolicy {
-                        min_threads: 1,
-                        max_threads: 8,
-                        percent: 0.75,
+                        min_threads: cpu_threads.saturating_sub(2).max(1),
+                        max_threads: cpu_threads,
+                        percent: 1.0, // Use 100% of available threads
                     },
-                    ..default()
+                    // Optimize compute pool for parallel chunk processing
+                    compute: TaskPoolThreadAssignmentPolicy {
+                        min_threads: cpu_threads.saturating_sub(2).max(1),
+                        max_threads: cpu_threads,
+                        percent: 1.0,
+                    },
+                    // Use all threads for background I/O operations
+                    io: TaskPoolThreadAssignmentPolicy {
+                        min_threads: 1,
+                        max_threads: cpu_threads.saturating_div(4).max(1),
+                        percent: 0.25,
+                    },
                 },
             }),))
         .add_plugins(WorldInspectorPlugin::new())
